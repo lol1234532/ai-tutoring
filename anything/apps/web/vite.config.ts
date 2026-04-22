@@ -1,4 +1,5 @@
 import path from 'node:path';
+import netlifyReactRouter from '@netlify/vite-plugin-react-router';
 import { reactRouter } from '@react-router/dev/vite';
 import { reactRouterHonoServer } from 'react-router-hono-server/dev';
 import { defineConfig } from 'vite';
@@ -13,7 +14,16 @@ import { nextPublicProcessEnv } from './plugins/nextPublicProcessEnv';
 import { restart } from './plugins/restart';
 import { restartEnvFileChange } from './plugins/restartEnvFileChange';
 
+/** Netlify sets `NETLIFY` during builds; omit Hono dev server and use the Netlify adapter instead. */
+const useNetlifyAdapter = Boolean(process.env.NETLIFY);
+
 export default defineConfig({
+  build: {
+    target: 'esnext',
+  },
+  esbuild: {
+    target: 'esnext',
+  },
   // Keep them available via import.meta.env.NEXT_PUBLIC_*
   envPrefix: 'NEXT_PUBLIC_',
   optimizeDeps: {
@@ -35,10 +45,14 @@ export default defineConfig({
   plugins: [
     nextPublicProcessEnv(),
     restartEnvFileChange(),
-    reactRouterHonoServer({
-      serverEntryPoint: './__create/index.ts',
-      runtime: 'node',
-    }),
+    ...(useNetlifyAdapter
+      ? []
+      : [
+          reactRouterHonoServer({
+            serverEntryPoint: './__create/index.ts',
+            runtime: 'node',
+          }),
+        ]),
     babel({
       include: ['src/**/*.{js,jsx,ts,tsx}'], // or RegExp: /src\/.*\.[tj]sx?$/
       exclude: /node_modules/, // skip everything else
@@ -63,6 +77,7 @@ export default defineConfig({
     addRenderIds(),
     reactRouter(),
     tsconfigPaths(),
+    ...(useNetlifyAdapter ? [netlifyReactRouter()] : []),
     aliases(),
     layoutWrapperPlugin(),
   ],

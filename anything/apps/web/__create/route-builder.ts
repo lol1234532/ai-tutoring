@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Hono } from 'hono';
 import type { Handler } from 'hono/types';
 import updatedFetch from '../src/__create/fetch';
@@ -8,8 +9,14 @@ import updatedFetch from '../src/__create/fetch';
 const API_BASENAME = '/api';
 const api = new Hono();
 
-// Get current directory
-const __dirname = join(fileURLToPath(new URL('.', import.meta.url)), '../src/app/api');
+// Bundled server lives under build/server/assets/ — __dirname/../src/app/api is wrong there.
+// Prefer project-root src/app/api (works for dev, prerender, and typical full-source deploys).
+const apiRootFromCwd = join(process.cwd(), 'src/app/api');
+const apiRootFromBundle = join(
+  fileURLToPath(new URL('.', import.meta.url)),
+  '../src/app/api',
+);
+const __dirname = existsSync(apiRootFromCwd) ? apiRootFromCwd : apiRootFromBundle;
 if (globalThis.fetch) {
   globalThis.fetch = updatedFetch;
 }
@@ -25,6 +32,11 @@ async function findRouteFiles(dir: string): Promise<string[]> {
       const statResult = await stat(filePath);
 
       if (statResult.isDirectory()) {
+        // Skip generated/dev API subtree in production — avoids broken optional routes
+        // (e.g. ssr-test) during prerender; course UI does not depend on these.
+        if (file === '__create' && import.meta.env.PROD) {
+          continue;
+        }
         routes = routes.concat(await findRouteFiles(filePath));
       } else if (file === 'route.js') {
         // Handle root route.js specially
@@ -81,7 +93,8 @@ async function registerRoutes() {
 
   for (const routeFile of routeFiles) {
     try {
-      const route = await import(/* @vite-ignore */ `${routeFile}?update=${Date.now()}`);
+      const routeUrl = `${pathToFileURL(routeFile).href}?update=${Date.now()}`;
+      const route = await import(/* @vite-ignore */ routeUrl);
 
       const methods = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
       for (const method of methods) {
@@ -92,9 +105,8 @@ async function registerRoutes() {
             const handler: Handler = async (c) => {
               const params = c.req.param();
               if (import.meta.env.DEV) {
-                const updatedRoute = await import(
-                  /* @vite-ignore */ `${routeFile}?update=${Date.now()}`
-                );
+                const devUrl = `${pathToFileURL(routeFile).href}?update=${Date.now()}`;
+                const updatedRoute = await import(/* @vite-ignore */ devUrl);
                 return await updatedRoute[method](c.req.raw, { params });
               }
               return await route[method](c.req.raw, { params });
